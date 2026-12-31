@@ -110,3 +110,9 @@ def test_the_job_is_not_left_tracked_after_the_demo(demo, ledger):
     demo.run(ledger, demo.FakeProviders(), say=lambda line: None)
     with pytest.raises(LookupError):
         current()
+
+
+def test_the_readme_shows_the_real_demo_output(demo, capsys):
+    demo.main()
+    readme = (DEMO.parent.parent / "README.md").read_text(encoding="utf-8")
+    assert f"```text\n{capsys.readouterr().out}```" in readme
