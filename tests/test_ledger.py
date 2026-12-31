@@ -134,6 +134,20 @@ def test_only_a_correction_can_be_negative(ledger):
     assert total(ledger) == 3
 
 
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_correction_must_have_the_outcome_of_its_original(ledger, tmp_path, order):
+    original = {"event_id": "e1", "kind": "tool", "amount": 5, "outcome_id": "T01"}
+    correction = {**original, "event_id": "e2", "amount": -2, "adjusts_event_id": "e1"}
+    first, second = [original, correction][::order]
+    ledger.charge(**first)
+    before = rows(tmp_path)
+    with pytest.raises(ValueError, match="same outcome as its original"):
+        ledger.charge(**{**second, "outcome_id": "T02"})
+    assert rows(tmp_path) == before
+    ledger.charge(**second)
+    assert total(ledger) == 3
+
+
 @pytest.mark.parametrize(
     "change, error",
     [

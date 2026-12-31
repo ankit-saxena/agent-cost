@@ -60,6 +60,7 @@ _SCHEMA = [
         CHECK (amount >= 0 OR adjusts_event_id IS NOT NULL)
     )""",
     "CREATE INDEX IF NOT EXISTS charges_by_event ON charges (event_id)",
+    "CREATE INDEX IF NOT EXISTS charges_by_original ON charges (adjusts_event_id)",
     """CREATE UNIQUE INDEX IF NOT EXISTS one_price_per_event
         ON charges (event_id) WHERE amount IS NOT NULL""",
 ] + [
@@ -110,7 +111,8 @@ class Ledger:
 
         Repeating an event_id is safe. A repeat may fill in an empty amount, usage
         or price_version. Any other difference raises ValueError. To correct a
-        charge, record a new one with adjusts_event_id; only that can be negative.
+        charge, record a new one for the same outcome with adjusts_event_id; only
+        that can be negative.
         """
         if outcome_id is None:
             outcome_id = current()["outcome_id"]
@@ -147,7 +149,9 @@ class Ledger:
             old = db.execute(
                 _CHARGES + "WHERE event_id = ? GROUP BY event_id", (event_id,)
             ).fetchone()
-            if old is not None:
+            if old is None:
+                _check_correction(db, event_id, outcome_id, adjusts_event_id)
+            else:
                 for name in _FIXED:
                     if new[name] != old[name]:
                         raise _conflict(event_id, name, old[name], new[name])
@@ -218,6 +222,25 @@ def _add_up(db: sqlite3.Connection) -> Report:
                (SELECT MAX(decided_at) FROM verdicts WHERE outcome_id = v.outcome_id)"""
         ).fetchall(),
     )
+
+
+def _check_correction(
+    db: sqlite3.Connection, event_id: str, outcome_id: str, adjusts_event_id: str | None
+) -> None:
+    """Refuse a correction and an original that name different outcomes.
+
+    Either one can arrive first, so look for both.
+    """
+    other = db.execute(
+        """SELECT event_id, outcome_id FROM charges
+           WHERE (event_id = ? OR adjusts_event_id = ?) AND outcome_id != ? LIMIT 1""",
+        (adjusts_event_id, event_id, outcome_id),
+    ).fetchone()
+    if other is not None:
+        raise ValueError(
+            f"a correction needs the same outcome as its original: event {event_id!r} has "
+            f"{outcome_id!r}, event {other['event_id']!r} has {other['outcome_id']!r}"
+        )
 
 
 def _insert(db: sqlite3.Connection, table: str, row: dict, suffix: str = "") -> None:

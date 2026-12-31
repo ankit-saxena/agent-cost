@@ -37,7 +37,8 @@ def random_truth(rng):
         if rng.random() < 0.3:
             charge["incurred_at"] = START - timedelta(days=rng.randint(1, 900))
         if i and rng.random() < 0.25:
-            charge["adjusts_event_id"] = f"event-{rng.randint(0, i - 1)}"
+            original = f"event-{rng.randint(0, i - 1)}"
+            charge.update(adjusts_event_id=original, outcome_id=charges[original]["outcome_id"])
             if charge["amount"]:
                 charge["amount"] *= rng.choice([1, -1])
         charges[event_id] = charge
@@ -158,6 +159,12 @@ def test_random_ledger(seed, tmp_path):
         if charge["amount"] is not None:
             with pytest.raises(ValueError, match="already has"):
                 ledger.charge(event_id, **{**charge, "amount": abs(charge["amount"]) + 1})
+        # A correction, or a late original, that names another job.
+        with pytest.raises(ValueError, match="same outcome"):
+            ledger.charge("late", "tool", 1, outcome_id="another job", adjusts_event_id=event_id)
+        if charge.get("adjusts_event_id") == "never-recorded":
+            with pytest.raises(ValueError, match="same outcome"):
+                ledger.charge("never-recorded", "tool", 1, outcome_id="another job")
     assert as_dicts(ledger.report()) == expected
 
 
@@ -172,3 +179,4 @@ def test_the_random_ledgers_reach_the_hard_cases():
     assert sum(bool(r["inferred_purpose"]) for r in reports) > 20
     charges = [c for truth in truths for c in truth[1].values()]
     assert any((c["amount"] or 0) < 0 for c in charges)
+    assert sum(c.get("adjusts_event_id") == "never-recorded" for c in charges) > 5
