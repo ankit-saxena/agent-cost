@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-cost"
+version = "0.1.0"
+description = "Record what AI agents spend and report the cost per verified outcome."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+agent-cost = "agent_cost.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
