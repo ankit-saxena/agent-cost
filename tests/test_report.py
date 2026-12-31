@@ -1,4 +1,6 @@
+import os
 import sqlite3
+import subprocess
 import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -164,6 +166,22 @@ spend by kind
   tool                             -  $0.000000075  not known
 Not final: policy (none) has incomplete jobs (1). Its totals and cost per verified outcome may change.
 """
+
+
+def test_an_empty_ledger_says_so(ledger):
+    assert str(ledger.report()) == "No jobs recorded."
+
+
+def test_the_command_survives_a_name_the_terminal_cannot_show(ledger, tmp_path):
+    ledger.outcome("T01", "\u5ba1\u67e5")
+    result = subprocess.run(
+        [sys.executable, "-c", "from agent_cost.cli import main; main()", tmp_path / "costs.db"],
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "\\u5ba1\\u67e5" in result.stdout
 
 
 def make_empty(path):

@@ -34,11 +34,18 @@ class Report(dict[str | None, PolicyReport]):
     """A PolicyReport for each policy. The key None holds jobs with no policy."""
 
     def __str__(self) -> str:
+        if not self:
+            return "No jobs recorded."
         policies = sorted(self, key=lambda policy: (policy is None, policy or ""))
         rows = [["policy"] + ["(none)" if policy is None else policy for policy in policies]]
 
         def add(label: str, cell) -> None:
             rows.append([label] + [cell(self[policy]) for policy in policies])
+
+        def add_view(title: str, views: list[dict[str, int | None]]) -> None:
+            rows.append([title])
+            for name in sorted({name for view in views for name in view}):
+                rows.append([f"  {name}"] + [_money(v[name]) if name in v else "-" for v in views])
 
         add("jobs", lambda p: str(p.jobs))
         add("verified jobs", lambda p: str(p.verified))
@@ -49,15 +56,9 @@ class Report(dict[str | None, PolicyReport]):
             "cost per verified outcome",
             lambda p: "-" if p.cost_per_verified is None else _money(p.cost_per_verified),
         )
-        for title, view in (("purpose", "by_purpose"), ("kind", "by_kind")):
-            rows.append([f"spend by {title}"])
-            for name in sorted({name for p in self.values() for name in getattr(p, view)}):
-                add(
-                    f"  {name}",
-                    lambda p: _money(getattr(p, view)[name]) if name in getattr(p, view) else "-",
-                )
-            if title == "purpose":
-                add("  part that was inferred", lambda p: _money(p.inferred_purpose))
+        add_view("spend by purpose", [self[policy].by_purpose for policy in policies])
+        add("  part that was inferred", lambda p: _money(p.inferred_purpose))
+        add_view("spend by kind", [self[policy].by_kind for policy in policies])
 
         widths = [max(len(row[i]) for row in rows if i < len(row)) for i in range(len(rows[0]))]
         lines = [

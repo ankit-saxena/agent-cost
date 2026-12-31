@@ -3,6 +3,7 @@
 import argparse
 import os
 import sqlite3
+import sys
 
 from .ledger import read_report
 
@@ -19,4 +20,6 @@ def main() -> None:
         report = read_report(path)
     except sqlite3.DatabaseError as error:
         parser.error(f"cannot read {path} as an agent-cost ledger: {error}")
+    # A policy name the terminal cannot show must not stop the report.
+    sys.stdout.reconfigure(errors="backslashreplace")
     print(report)

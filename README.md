@@ -159,6 +159,7 @@ Amounts are rounded only when they are shown, except that these helpers round to
 - **It can't spot parent totals.** Record individual costs, never a parent's total as well as its children.
 - **It doesn't check your evidence.** It stores what the check said, not whether the check was independent or right.
 - **It is not tamper-proof.** Database triggers block ordinary updates and deletes, but anyone who can write to the file can get around them.
+- **It doesn't report everything it stores.** `incurred_at`, `usage`, `price_version` and `confidence` are kept for checking later. The report covers the whole file and can't be limited to a period.
 - **It doesn't store your prices.** `price_version` is a label. Keep the price list yourself if you want to recheck old amounts.
 
 Not included in this version: a dashboard, automatic purpose labelling, budgets, OpenTelemetry export, other databases, currency conversion, and learning from past cases.

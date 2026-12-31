@@ -13,7 +13,7 @@ import pytest
 from agent_cost import current, dollars, track
 
 pytest.importorskip("langgraph")
-from langgraph.types import Command  # noqa: E402
+from langgraph.types import Command
 
 DEMO = Path(__file__).parent.parent / "examples" / "refund_langgraph.py"
 ANSWER = {
