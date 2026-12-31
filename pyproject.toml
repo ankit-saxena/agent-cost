@@ -21,3 +21,6 @@ agent-cost = "agent_cost.cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "tests", "examples"]
