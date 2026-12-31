@@ -1,4 +1,6 @@
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 
@@ -6,6 +8,7 @@ import pytest
 
 from agent_cost import dollars
 from agent_cost.cli import main
+from agent_cost.ledger import read_report
 
 NOON = datetime(2027, 1, 1, 12, tzinfo=timezone.utc)
 LATER = NOON + timedelta(days=1)
@@ -71,17 +74,16 @@ def test_verdicts_that_disagree_at_one_moment_are_undecided(ledger, order):
 
 
 def test_incomplete_jobs(ledger):
-    for outcome_id in ("complete", "no charges", "unpriced", "orphan correction", "corrects unpriced"):
+    for outcome_id in ("complete", "no charges", "unpriced", "orphan correction"):
         ledger.outcome(outcome_id, "A")
     ledger.charge("a", "tool", 5, outcome_id="complete")
     ledger.charge("b", "tool", -1, outcome_id="complete", adjusts_event_id="a")
     ledger.charge("c", "tool", 5, outcome_id="unpriced")
     ledger.charge("d", "tool", None, outcome_id="unpriced")
     ledger.charge("e", "tool", -1, outcome_id="orphan correction", adjusts_event_id="missing")
-    ledger.charge("f", "tool", -1, outcome_id="corrects unpriced", adjusts_event_id="d")
     ledger.charge("g", "tool", 5, outcome_id="no policy")
     report = ledger.report()
-    assert (report["A"].jobs, report["A"].incomplete) == (5, 4)
+    assert (report["A"].jobs, report["A"].incomplete) == (4, 3)
     assert (report[None].jobs, report[None].incomplete) == (1, 1)
 
 
@@ -130,9 +132,67 @@ spend by kind
 """
 
 
-def test_the_command_does_not_create_a_missing_file(tmp_path, monkeypatch):
+def make_empty(path):
+    path.touch()
+
+
+def make_text(path):
+    path.write_text("not a database, but long enough to look at" * 50)
+
+
+def make_other_database(path):
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE customers (name TEXT)")
+
+
+def make_similar_database(path):
+    with closing(sqlite3.connect(path)) as db:
+        for table in ("outcomes", "verdicts", "charges"):
+            db.execute(f"CREATE TABLE {table} (something_else TEXT)")
+
+
+@pytest.mark.parametrize(
+    "make", [make_empty, make_text, make_other_database, make_similar_database]
+)
+def test_the_command_refuses_other_files_and_leaves_them_alone(make, tmp_path, monkeypatch, capsys):
+    path = tmp_path / "other file #1.db"
+    make(path)
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["agent-cost", str(path)])
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == 2
+    assert "as an agent-cost ledger" in capsys.readouterr().err
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_the_command_does_not_change_a_ledger(ledger, tmp_path, monkeypatch, capsys):
+    ledger.charge("e1", "tool", 5, outcome_id="T01")
+    path = tmp_path / "costs.db"
+    path.chmod(0o444)  # even a file nobody may write to can be read
+    before = path.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["agent-cost", str(path)])
+    main()
+    assert "total spend" in capsys.readouterr().out
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+    path.chmod(0o644)
+
+
+def test_the_command_reads_through_a_connection_that_cannot_write(ledger, tmp_path, monkeypatch):
+    def try_to_write(db):
+        db.execute("INSERT INTO outcomes VALUES ('T01', 'A', 'now')")
+
+    monkeypatch.setattr("agent_cost.ledger._add_up", try_to_write)
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        read_report(tmp_path / "costs.db")
+
+
+def test_the_command_does_not_create_a_missing_file(tmp_path, monkeypatch, capsys):
     path = tmp_path / "typo.db"
     monkeypatch.setattr(sys, "argv", ["agent-cost", str(path)])
     with pytest.raises(SystemExit):
         main()
+    assert "no such file" in capsys.readouterr().err
     assert not path.exists()

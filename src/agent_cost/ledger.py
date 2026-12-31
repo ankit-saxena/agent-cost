@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 
 from .context import current
 from .costs import in_utc, whole_number
@@ -74,14 +75,14 @@ class Ledger:
 
     def __init__(self, path: str | os.PathLike):
         self._path = os.path.abspath(path)
-        with self._transaction() as db:
+        with _transaction(self._path) as db:
             for statement in _SCHEMA:
                 db.execute(statement)
 
     def outcome(self, outcome_id: str, policy: str) -> None:
         """Register a job and the policy it runs under."""
         _text(outcome_id=outcome_id, policy=policy)
-        with self._transaction() as db:
+        with _transaction(self._path) as db:
             old = db.execute(
                 "SELECT policy FROM outcomes WHERE outcome_id = ?", (outcome_id,)
             ).fetchone()
@@ -142,7 +143,7 @@ class Ledger:
             "adjusts_event_id": adjusts_event_id,
             "incurred_at": None if incurred_at is None else _timestamp(incurred_at),
         }
-        with self._transaction() as db:
+        with _transaction(self._path) as db:
             old = db.execute(
                 _CHARGES + "WHERE event_id = ? GROUP BY event_id", (event_id,)
             ).fetchone()
@@ -173,33 +174,50 @@ class Ledger:
             "evidence": evidence,
             "decided_at": _timestamp(decided_at),
         }
-        with self._transaction() as db:
+        with _transaction(self._path) as db:
             _insert(db, "verdicts", row, "ON CONFLICT DO NOTHING")
 
     def report(self) -> Report:
         """Add up the ledger as it is now, grouped by policy."""
-        with self._transaction("BEGIN") as db:
-            return build_report(
-                outcomes=db.execute("SELECT outcome_id, policy FROM outcomes").fetchall(),
-                charges=db.execute(_CHARGES + "GROUP BY event_id").fetchall(),
-                verdicts=db.execute(
-                    """SELECT outcome_id, verified FROM verdicts AS v WHERE decided_at =
-                       (SELECT MAX(decided_at) FROM verdicts WHERE outcome_id = v.outcome_id)"""
-                ).fetchall(),
-            )
+        with _transaction(self._path, "BEGIN") as db:
+            return _add_up(db)
 
-    @contextmanager
-    def _transaction(self, begin: str = "BEGIN IMMEDIATE") -> Iterator[sqlite3.Connection]:
-        """Open the file for one all-or-nothing step.
 
-        BEGIN IMMEDIATE lets one writer in at a time, so checking for an event and
-        then adding it cannot be interrupted by another writer.
-        """
-        with closing(sqlite3.connect(self._path, timeout=60, isolation_level=None)) as db:
-            db.row_factory = sqlite3.Row
-            with db:
-                db.execute(begin)
-                yield db
+def read_report(path: str | os.PathLike) -> Report:
+    """Report on a ledger file that is opened read-only.
+
+    Raises sqlite3.DatabaseError if the file is not a ledger.
+    """
+    address = Path(path).absolute().as_uri() + "?mode=ro"
+    with _transaction(address, "BEGIN", uri=True) as db:
+        return _add_up(db)
+
+
+@contextmanager
+def _transaction(
+    database: str, begin: str = "BEGIN IMMEDIATE", uri: bool = False
+) -> Iterator[sqlite3.Connection]:
+    """Open the file for one all-or-nothing step.
+
+    BEGIN IMMEDIATE lets one writer in at a time, so checking for an event and
+    then adding it cannot be interrupted by another writer.
+    """
+    with closing(sqlite3.connect(database, timeout=60, isolation_level=None, uri=uri)) as db:
+        db.row_factory = sqlite3.Row
+        with db:
+            db.execute(begin)
+            yield db
+
+
+def _add_up(db: sqlite3.Connection) -> Report:
+    return build_report(
+        outcomes=db.execute("SELECT outcome_id, policy FROM outcomes").fetchall(),
+        charges=db.execute(_CHARGES + "GROUP BY event_id").fetchall(),
+        verdicts=db.execute(
+            """SELECT outcome_id, verified FROM verdicts AS v WHERE decided_at =
+               (SELECT MAX(decided_at) FROM verdicts WHERE outcome_id = v.outcome_id)"""
+        ).fetchall(),
+    )
 
 
 def _insert(db: sqlite3.Connection, table: str, row: dict, suffix: str = "") -> None:
