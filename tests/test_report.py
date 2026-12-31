@@ -96,7 +96,8 @@ def test_missing_amounts_are_not_shown_as_zero(ledger):
     assert report["A"].by_outcome == {"T01": None}
     assert report["A"].by_purpose == {"verification": None}
     assert report["A"].by_kind == {"tool": None}
-    assert "$0.00" not in str(report)
+    # The inferred part really is zero here: nothing was inferred.
+    assert [x for x in str(report).splitlines() if "$0.00" in x and "inferred" not in x] == []
 
 
 def test_unknown_and_untagged_are_different(ledger):
@@ -104,6 +105,37 @@ def test_unknown_and_untagged_are_different(ledger):
     ledger.charge("e1", "tool", 5, outcome_id="T01", purpose="unknown", purpose_source="inferred")
     ledger.charge("e2", "tool", 7, outcome_id="T01")
     assert ledger.report()["A"].by_purpose == {"unknown": 5, "untagged": 7}
+
+
+def test_inferred_spend_is_part_of_the_total(ledger):
+    for policy in "AB":
+        ledger.outcome(policy, policy)
+        ledger.charge(f"{policy}-1", "tool", 5, outcome_id=policy, purpose="recovery")
+        ledger.charge(f"{policy}-2", "tool", 1, outcome_id=policy)
+    ledger.charge("A-3", "tool", 7, outcome_id="A", purpose="recovery", purpose_source="inferred")
+    a, b = ledger.report()["A"], ledger.report()["B"]
+    assert (a.inferred_purpose, a.total, a.by_purpose) == (7, 13, {"recovery": 12, "untagged": 1})
+    assert (b.inferred_purpose, b.total) == (0, 6)
+
+
+def test_unpriced_inferred_spend_is_not_shown_as_zero(ledger):
+    ledger.outcome("T01", "A")
+    ledger.charge("e1", "tool", 5, outcome_id="T01", purpose="recovery")
+    ledger.charge("e2", "tool", None, outcome_id="T01", purpose="setup", purpose_source="inferred")
+    assert ledger.report()["A"].inferred_purpose is None
+
+
+def test_only_policies_with_incomplete_jobs_are_marked_not_final(ledger):
+    for policy, amount in (("A", 5), ("B", None)):
+        ledger.outcome(policy, policy)
+        ledger.charge(policy, "tool", amount, outcome_id=policy)
+    notes = [line for line in str(ledger.report()).splitlines() if "may change" in line]
+    assert notes == [
+        "Not final: policy B has incomplete jobs (1). "
+        "Its totals and cost per verified outcome may change."
+    ]
+    ledger.charge("B", "tool", 5, outcome_id="B")
+    assert "may change" not in str(ledger.report())
 
 
 def test_the_command_prints_the_report(ledger, tmp_path, monkeypatch, capsys):
@@ -126,9 +158,11 @@ cost per verified outcome  $1,234.57             -          -
 spend by purpose
   execution                $1,234.57             -          -
   untagged                         -  $0.000000075  not known
+  part that was inferred       $0.00         $0.00      $0.00
 spend by kind
   model                    $1,234.57             -          -
   tool                             -  $0.000000075  not known
+Not final: policy (none) has incomplete jobs (1). Its totals and cost per verified outcome may change.
 """
 
 

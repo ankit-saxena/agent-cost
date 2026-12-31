@@ -86,6 +86,10 @@ def expected_report(truth):
         def view(label):
             return {key: add_up(c for c in own if label(c) == key) for key in map(label, own)}
 
+        def inferred(chosen):
+            chosen = [c for c in chosen if c.get("purpose_source") == "inferred"]
+            return add_up(chosen) if chosen else 0
+
         def result(job):
             decided = [v for v in verdicts if v[0] == job]
             last = max((v[3] for v in decided), default=None)
@@ -108,6 +112,7 @@ def expected_report(truth):
             "undecided": sum(result(job) is None for job in members),
             "incomplete": sum(not complete(job) for job in members),
             "total": add_up(own),
+            "inferred_purpose": inferred(own),
             "by_purpose": view(lambda c: c.get("purpose") or "untagged"),
             "by_kind": view(lambda c: c["kind"]),
             "by_outcome": {j: add_up(c for c in own if c["outcome_id"] == j) for j in members},
@@ -144,6 +149,7 @@ def test_random_ledger(seed, tmp_path):
     for numbers in report.values():
         for view in (numbers.by_purpose, numbers.by_kind, numbers.by_outcome):
             assert sum(amount or 0 for amount in view.values()) == (numbers.total or 0)
+        assert str(report).count("Not final") == sum(n.incomplete > 0 for n in report.values())
 
     # History never changes: conflicting records are refused and leave no trace.
     for event_id, charge in truth[1].items():
@@ -163,4 +169,6 @@ def test_the_random_ledgers_reach_the_hard_cases():
     assert sum(r["incomplete"] for r in reports) > 20
     assert sum(r["total"] is None for r in reports) > 5
     assert sum(r["total"] is not None for r in reports) > 50
-    assert any((c["amount"] or 0) < 0 for truth in truths for c in truth[1].values())
+    assert sum(bool(r["inferred_purpose"]) for r in reports) > 20
+    charges = [c for truth in truths for c in truth[1].values()]
+    assert any((c["amount"] or 0) < 0 for c in charges)

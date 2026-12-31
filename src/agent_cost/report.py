@@ -10,6 +10,7 @@ class PolicyReport:
     """The numbers for one policy. Money is in billionths of a dollar.
 
     An amount of None means nothing priced has been recorded, which is not zero.
+    inferred_purpose is the part of total whose purpose was inferred, not declared.
     """
 
     jobs: int = 0
@@ -17,6 +18,7 @@ class PolicyReport:
     undecided: int = 0
     incomplete: int = 0
     total: int | None = None
+    inferred_purpose: int | None = 0
     by_purpose: dict[str, int | None] = field(default_factory=dict)
     by_kind: dict[str, int | None] = field(default_factory=dict)
     by_outcome: dict[str, int | None] = field(default_factory=dict)
@@ -54,12 +56,21 @@ class Report(dict[str | None, PolicyReport]):
                     f"  {name}",
                     lambda p: _money(getattr(p, view)[name]) if name in getattr(p, view) else "-",
                 )
+            if title == "purpose":
+                add("  part that was inferred", lambda p: _money(p.inferred_purpose))
 
         widths = [max(len(row[i]) for row in rows if i < len(row)) for i in range(len(rows[0]))]
-        return "\n".join(
+        lines = [
             "  ".join([row[0].ljust(widths[0])] + [c.rjust(w) for c, w in zip(row[1:], widths[1:])]).rstrip()
             for row in rows
-        )
+        ]
+        for name, policy in zip(rows[0][1:], policies):
+            if self[policy].incomplete:
+                lines.append(
+                    f"Not final: policy {name} has incomplete jobs ({self[policy].incomplete}). "
+                    "Its totals and cost per verified outcome may change."
+                )
+        return "\n".join(lines)
 
 
 def build_report(
@@ -77,6 +88,7 @@ def build_report(
         latest.setdefault(row["outcome_id"], set()).add(bool(row["verified"]))
 
     report = Report()
+    inferred: dict[str | None, int | None] = {}
     for outcome_id in sorted(policy_of.keys() | charges_of.keys() | latest.keys()):
         policy = policy_of.get(outcome_id)
         numbers = report.setdefault(policy, PolicyReport())
@@ -87,6 +99,8 @@ def build_report(
             _add(numbers.by_outcome, outcome_id, charge["amount"])
             _add(numbers.by_purpose, charge["purpose"] or "untagged", charge["amount"])
             _add(numbers.by_kind, charge["kind"], charge["amount"])
+            if charge["purpose_source"] == "inferred":
+                _add(inferred, policy, charge["amount"])
         spent = numbers.by_outcome[outcome_id]
         if spent is not None:
             numbers.total = (numbers.total or 0) + spent
@@ -106,10 +120,12 @@ def build_report(
                 for charge in own_charges
             )
         )
+    for policy, amount in inferred.items():
+        report[policy].inferred_purpose = amount
     return report
 
 
-def _add(view: dict[str, int | None], key: str, amount: int | None) -> None:
+def _add(view: dict, key: str | None, amount: int | None) -> None:
     """Add to a view. A key with no priced charge stays None."""
     view.setdefault(key, None)
     if amount is not None:
